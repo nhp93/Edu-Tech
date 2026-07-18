@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+
+# Databases
+*.db
+
+# Env files
+.env
+
+# Node (if the frontend ever gets a build step)
+node_modules/
+
+# OS
+.DS_Store

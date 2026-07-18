@@ -1,0 +1,47 @@
+version: "3.9"
+
+services:
+  auth-service:
+    build: ./auth-service
+    ports:
+      - "8002:8002"
+    environment:
+      - JWT_SECRET=${JWT_SECRET}
+      - AUTH_DB_PATH=/data/auth.db
+    volumes:
+      - auth-data:/data
+
+  calculator-service:
+    build: ./calculator-service
+    ports:
+      - "8001:8001"
+
+  tutor-service:
+    build: ./tutor-service
+    ports:
+      - "8003:8003"
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+
+  gateway:
+    build: ./gateway
+    ports:
+      - "8010:8000"   # host 8000 was already taken by Docker Desktop; container still listens on 8000
+    environment:
+      - AUTH_SERVICE_URL=http://auth-service:8002
+      - CALC_SERVICE_URL=http://calculator-service:8001
+      - TUTOR_SERVICE_URL=http://tutor-service:8003
+    depends_on:
+      - auth-service
+      - calculator-service
+      - tutor-service
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - gateway
+
+volumes:
+  auth-data:

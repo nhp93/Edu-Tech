@@ -1,0 +1,8 @@
+fastapi>=0.110
+uvicorn[standard]>=0.27
+pydantic[email]>=2.6
+pyjwt>=2.8
+passlib[bcrypt]>=1.7
+# passlib 1.7.x probes the bcrypt backend in a way that crashes on bcrypt>=4.1
+# ("password cannot be longer than 72 bytes"), so pin to the last compatible line.
+bcrypt<4.1
