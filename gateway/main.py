@@ -27,6 +27,8 @@ app.add_middleware(
 AUTH_URL = os.environ.get("AUTH_SERVICE_URL", "http://localhost:8002")
 CALC_URL = os.environ.get("CALC_SERVICE_URL", "http://localhost:8001")
 TUTOR_URL = os.environ.get("TUTOR_SERVICE_URL", "http://localhost:8003")
+PROGRESS_URL = os.environ.get("PROGRESS_SERVICE_URL", "http://localhost:8004")
+REVIEW_URL = os.environ.get("REVIEW_SERVICE_URL", "http://localhost:8005")
 
 
 async def require_auth(authorization: str = Header(None)) -> dict:
@@ -184,6 +186,94 @@ async def practice_feedback(body: FeedbackBody, authorization: str = Header(None
 
     async with httpx.AsyncClient(timeout=40) as client:
         resp = await client.post(f"{TUTOR_URL}/practice-feedback", json=payload)
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.json().get("detail"))
+    return resp.json()
+
+
+# ---------- Progress & Review (protected) ----------
+# The client never sends its own identity: the gateway takes user_email from
+# the verified JWT and injects it, so a student can only touch their own data.
+
+class ProgressAttemptBody(BaseModel):
+    grade: int = 1
+    expression: str
+    prompt: str | None = None
+    student_answer: float
+    correct_answer: float
+    is_correct: bool
+
+
+class ProgressConfusedBody(BaseModel):
+    grade: int = 1
+    expression: str
+    prompt: str | None = None
+    correct_answer: float | None = None
+    note: str = ""
+
+
+class ReviewResolveBody(BaseModel):
+    expression: str
+
+
+@app.post("/progress/attempt")
+async def progress_attempt(body: ProgressAttemptBody, authorization: str = Header(None)):
+    user = await require_auth(authorization)
+    payload = {**body.model_dump(), "user_email": user["email"]}
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(f"{PROGRESS_URL}/attempt", json=payload)
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.json().get("detail"))
+    return resp.json()
+
+
+@app.post("/progress/confused")
+async def progress_confused(body: ProgressConfusedBody, authorization: str = Header(None)):
+    user = await require_auth(authorization)
+    payload = {**body.model_dump(), "user_email": user["email"]}
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(f"{PROGRESS_URL}/confused", json=payload)
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.json().get("detail"))
+    return resp.json()
+
+
+@app.post("/progress/session-end")
+async def progress_session_end(authorization: str = Header(None)):
+    user = await require_auth(authorization)
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(f"{PROGRESS_URL}/session/end", json={"user_email": user["email"]})
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.json().get("detail"))
+    return resp.json()
+
+
+@app.get("/progress/me")
+async def progress_me(authorization: str = Header(None)):
+    user = await require_auth(authorization)
+    async with httpx.AsyncClient() as client:
+        resp = await client.get(f"{PROGRESS_URL}/progress/{user['email']}")
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.json().get("detail"))
+    return resp.json()
+
+
+@app.get("/review")
+async def review_list(authorization: str = Header(None)):
+    user = await require_auth(authorization)
+    async with httpx.AsyncClient() as client:
+        resp = await client.get(f"{REVIEW_URL}/review", params={"user_email": user["email"]})
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.json().get("detail"))
+    return resp.json()
+
+
+@app.post("/review/resolve")
+async def review_resolve(body: ReviewResolveBody, authorization: str = Header(None)):
+    user = await require_auth(authorization)
+    payload = {"user_email": user["email"], "expression": body.expression}
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(f"{REVIEW_URL}/review/resolve", json=payload)
     if resp.status_code >= 400:
         raise HTTPException(status_code=resp.status_code, detail=resp.json().get("detail"))
     return resp.json()

@@ -393,6 +393,31 @@
   .badge .ico { font-size: 1.1rem; filter: grayscale(1); opacity: 0.5; }
   .badge.earned .ico { filter: none; opacity: 1; }
 
+  /* ---------- Review / redo list ---------- */
+  .session-btn {
+    border: 1.5px solid var(--border); background: var(--surface); color: var(--text-muted);
+    font-family: var(--font-body); font-weight: 600; font-size: 0.88rem;
+    padding: 9px 15px; border-radius: 999px; cursor: pointer;
+  }
+  .session-btn:hover { border-color: var(--warn); color: var(--warn); }
+  .confused-btn {
+    margin-top: 16px; border: 1.5px dashed var(--violet); background: var(--violet-soft);
+    color: var(--violet); font-family: var(--font-body); font-weight: 600; font-size: 0.9rem;
+    padding: 10px 18px; border-radius: 999px; cursor: pointer;
+  }
+  .confused-btn:hover { filter: brightness(0.98); }
+  .confused-btn:disabled { opacity: 0.7; cursor: default; border-style: solid; }
+  .review-card { padding: 20px; border-radius: var(--radius); }
+  .review-card h3 { margin: 0 0 14px; font-size: 1.02rem; color: var(--text); font-family: var(--font-head); display: flex; align-items: center; gap: 8px; }
+  .review-card .pill { background: var(--warn-soft); color: var(--warn); font-size: 0.78rem; font-weight: 700; padding: 2px 10px; border-radius: 999px; }
+  .review-item {
+    display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 9px;
+    border-radius: var(--radius-sm); background: var(--surface-2); border: 1.5px solid var(--border);
+  }
+  .review-item .ri-main { flex: 1; min-width: 0; }
+  .review-item .ri-expr { font-family: var(--font-mono); font-weight: 600; color: var(--text); display: block; word-break: break-word; }
+  .review-item .ri-meta { font-size: 0.76rem; color: var(--text-muted); margin-top: 2px; display: block; }
+
   /* ---------- Learn / Curriculum ---------- */
   .learn-wrap { max-width: 820px; margin: 22px auto 60px; padding: 0 16px; display: flex; flex-direction: column; gap: 20px; }
   .grade-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 10px; }
@@ -570,6 +595,7 @@
         <option value="9">Grade 9</option>
       </select>
       <span class="hint-text" id="grade-hint">harder problems as your streak grows</span>
+      <button class="session-btn" onclick="endSession()" title="Schedule everything you missed to redo tomorrow">🏁 End session</button>
     </div>
     <div class="stat-row">
       <div class="stat streak card"><div class="num" id="stat-streak">0</div><div class="label">🔥 Streak</div></div>
@@ -587,6 +613,12 @@
       </div>
       <div class="verdict" id="verdict"></div>
       <div class="feedback hidden" id="feedback"></div>
+      <button class="confused-btn hidden" id="confused-btn" onclick="markConfused()">🤔 I don't get this — save it to redo</button>
+    </div>
+
+    <div class="review-card card">
+      <h3>📌 Redo list <span class="pill" id="review-count">0</span></h3>
+      <div id="review-list"><div class="empty">Get one wrong or tap “I don't get this” and it shows up here to practice again.</div></div>
     </div>
 
     <div class="badges card">
@@ -713,6 +745,7 @@
     if (hint) hint.textContent = GRADE_DESC[practiceGrade] || '';
     renderProgress();
     renderBadges();
+    loadReview();
   }
 
   function requireAuth() {
@@ -725,6 +758,7 @@
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
     document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
     document.getElementById('panel-' + name).classList.add('active');
+    if (name === 'practice') loadReview();
   }
 
   // ---------- Calculator ----------
@@ -950,6 +984,9 @@
       input.disabled = false; input.value = ''; input.focus();
       const btn = document.getElementById('check-btn');
       btn.textContent = 'Check'; btn.classList.remove('next'); btn.onclick = submitAnswer;
+      const cbtn = document.getElementById('confused-btn');
+      cbtn.classList.remove('hidden'); cbtn.disabled = false;
+      cbtn.textContent = '🤔 I don\'t get this — save it to redo';
     } catch (e) {
       problemEl.innerHTML = '<span class="qmark">Couldn\'t load a problem.</span>';
     }
@@ -986,6 +1023,7 @@
   }
 
   async function handleVerdict(data, studentAnswer) {
+    recordAttempt(studentAnswer, data);   // log to Progress Service (async)
     const p = loadProgress();
     const verdict = document.getElementById('verdict');
     const feedback = document.getElementById('feedback');
@@ -1050,6 +1088,99 @@
       const v = document.getElementById('verdict');
       v.textContent += `  🎉 Badge unlocked: ${fresh.map(b => b.label).join(', ')}!`;
     }
+  }
+
+  // ---------- Progress + Review (server-side) ----------
+  // Every graded attempt is logged to the Progress Service; wrong answers and
+  // "I don't get this" flags flow through Kafka into the Review Service, which
+  // builds the redo list we show below. All fire-and-forget so the UI never blocks.
+
+  function authHeaders() {
+    return { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` };
+  }
+
+  function recordAttempt(studentAnswer, data) {
+    if (!authToken || !currentProblem) return;
+    fetch(`${GATEWAY_URL}/progress/attempt`, {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({
+        grade: currentProblem.grade,
+        expression: currentProblem.expression,
+        prompt: currentProblem.prompt || null,
+        student_answer: studentAnswer,
+        correct_answer: data.correct_answer,
+        is_correct: data.correct,
+      })
+    }).then(() => loadReview()).catch(() => {});
+  }
+
+  async function markConfused() {
+    if (!authToken) { openModal('signin'); return; }
+    if (!currentProblem) return;
+    try {
+      await fetch(`${GATEWAY_URL}/progress/confused`, {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({
+          grade: currentProblem.grade,
+          expression: currentProblem.expression,
+          prompt: currentProblem.prompt || null,
+          correct_answer: null, note: '',
+        })
+      });
+      const btn = document.getElementById('confused-btn');
+      btn.textContent = '📌 Saved — you\'ll redo it later';
+      btn.disabled = true;
+      loadReview();
+    } catch (e) { /* best-effort */ }
+  }
+
+  async function endSession() {
+    if (!authToken) { openModal('signin'); return; }
+    try {
+      await fetch(`${GATEWAY_URL}/progress/session-end`, { method: 'POST', headers: authHeaders() });
+      const p = loadProgress(); p.streak = 0; saveProgress(p); renderProgress();
+      loadReview();
+      alert('Session ended! Everything you missed is scheduled to redo tomorrow — see the Redo list.');
+    } catch (e) { /* best-effort */ }
+  }
+
+  async function loadReview() {
+    if (!authToken) return;
+    try {
+      const resp = await fetch(`${GATEWAY_URL}/review`, { headers: { 'Authorization': `Bearer ${authToken}` } });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      renderReview(data.items || []);
+    } catch (e) { /* best-effort */ }
+  }
+
+  function renderReview(items) {
+    document.getElementById('review-count').textContent = items.length;
+    const el = document.getElementById('review-list');
+    if (!items.length) {
+      el.innerHTML = '<div class="empty">Get one wrong or tap “I don\'t get this” and it shows up here to practice again.</div>';
+      return;
+    }
+    el.innerHTML = items.map(it => {
+      const label = it.prompt ? escapeHtml(it.prompt) : prettyExpr(it.expression);
+      const reason = it.reason === 'confused' ? '🤔 didn\'t get it' : '✗ got it wrong';
+      const when = it.review_date ? ` · redo ${it.review_date}` : '';
+      return `<div class="review-item">
+        <div class="ri-main"><span class="ri-expr">${label}</span>
+          <span class="ri-meta">Grade ${it.grade ?? '?'} · ${reason} · missed ×${it.times_missed}${when}</span></div>
+        <button class="learn-btn ai" onclick="resolveReview('${encodeURIComponent(it.expression)}')">Got it ✓</button>
+      </div>`;
+    }).join('');
+  }
+
+  async function resolveReview(exprEnc) {
+    try {
+      await fetch(`${GATEWAY_URL}/review/resolve`, {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({ expression: decodeURIComponent(exprEnc) })
+      });
+      loadReview();
+    } catch (e) { /* best-effort */ }
   }
 
   // ---------- Learn / Curriculum ----------
