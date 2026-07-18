@@ -1,4 +1,4 @@
-# Calc Tutor — Educational Tokenizing Calculator (Grades 6-9)
+# Calc Tutor — Educational Tokenizing Calculator (Grades 1-9)
 
 A learning app built around a real tokenizer/parser/evaluator engine, with
 an AI tutor layered on top — packaged as a proper microservices stack. The
